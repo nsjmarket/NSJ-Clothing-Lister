@@ -1,0 +1,380 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NSJ Clothing Lister</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f1f4f5;color:#17232c;font:16px system-ui,sans-serif}
+main{max-width:850px;margin:auto;padding:16px}
+header{background:#183e37;color:white;padding:22px;border-radius:14px}
+h1{margin:0;font-size:26px}
+h2{font-size:20px}
+section{background:white;border:1px solid #ddd;border-radius:14px;padding:16px;margin:14px 0}
+label{display:block;font-size:13px;font-weight:600;margin-top:12px}
+input,select,textarea,button{font:inherit;width:100%;padding:10px;border:1px solid #bbc3c9;border-radius:8px}
+button{background:#183e37;color:white;cursor:pointer;margin-top:10px}
+textarea{min-height:110px}
+small{color:#52616b}
+header small{color:#dce8e3}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+img{width:85px;height:85px;object-fit:cover;border-radius:8px;margin:4px}
+.item{border-top:1px solid #ddd;padding:12px 0}
+.secondary{background:white;color:#183e37}
+</style>
+</head>
+<body>
+<main>
+<header>
+<h1>NSJ Clothing Lister</h1>
+<small>Version 0.2 | Private inventory assistant</small>
+</header>
+
+<section>
+<h2>1. Capture Item</h2>
+<label>Garment photos</label>
+<input id="photos" type="file" accept="image/*" multiple>
+<div id="preview"></div>
+<div class="grid" id="fields"></div>
+<label>Actual measurements</label>
+<input id="measure" placeholder="Pit to pit, length, inseam">
+<label>Condition and flaws</label>
+<input id="condition" placeholder="Describe observed condition">
+<label>Comparable listings and research</label>
+<textarea id="comps" placeholder="Separate sold prices from asking prices"></textarea>
+<button id="generate">Generate Listing</button>
+</section>
+
+<section>
+<h2>2. Review Listing</h2>
+<label>Title</label>
+<input id="title">
+<label>Description</label>
+<textarea id="description"></textarea>
+<p id="suggest"></p>
+<button id="copy">Copy Listing</button>
+<button id="save">Save to Inventory</button>
+<small id="notice" role="status"></small>
+</section>
+
+<section>
+<h2>3. Inventory and Analytics</h2>
+<p id="summary"></p>
+<label>
+<input type="checkbox" id="logging" style="width:auto">
+Enable optional sales analytics
+</label>
+<small>Information stays in your browser until you export it.</small>
+<div id="inventory"></div>
+<button id="export" class="secondary">Export Inventory</button>
+<label>Import Inventory Backup</label>
+<input id="import" type="file" accept=".json,application/json">
+</section>
+
+<small>
+Local prototype. Photos are previewed but not permanently stored.
+AI identification, live pricing research, account connections and
+cloud synchronization are not yet enabled.
+</small>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const val = id => $(id).value.trim();
+
+const specs = [
+["brand","Brand"],
+["type","Garment Type"],
+["size","Tagged Size"],
+["color","Color"],
+["material","Material"],
+["style","Style / Model"],
+["price","Asking Price ($)"],
+["expected","Expected Sale ($)"]
+];
+
+for(const [id,label] of specs){
+ const d=document.createElement("div");
+ const l=document.createElement("label");
+ const i=document.createElement("input");
+ l.textContent=label;
+ l.htmlFor=id;
+ i.id=id;
+ if(["price","expected"].includes(id)){
+  i.type="number";
+  i.min=0;
+  i.step=".01";
+ }
+ d.append(l,i);
+ $("fields").append(d);
+}
+
+let items=[];
+let started=Date.now();
+let urls=[];
+
+try{
+ items=JSON.parse(localStorage.getItem("nsj-clothing-v1")||"[]");
+ $("logging").checked=localStorage.getItem("nsj-analytics")==="yes";
+}catch(e){}
+
+$("logging").onchange=()=>{
+ try{
+  localStorage.setItem("nsj-analytics",$("logging").checked?"yes":"no");
+ }catch(e){}
+ render();
+};
+
+$("photos").onchange=()=>{
+ urls.forEach(URL.revokeObjectURL);
+ urls=[];
+ $("preview").replaceChildren();
+ for(const f of $("photos").files){
+  const img=document.createElement("img");
+  img.src=URL.createObjectURL(f);
+  urls.push(img.src);
+  $("preview").append(img);
+ }
+};
+
+function strategy(){
+ const n=val("expected");
+ if(n==="")return "Research expected sale price first.";
+ if(Number(n)>=15)return "Individual listing candidate.";
+ if(Number(n)>=8)return "Consider a small matching bundle.";
+ return "Consider a larger matching bundle.";
+}
+
+$("generate").onclick=()=>{
+ $("title").value=["brand","style","type","color","size"]
+ .map(val).filter(Boolean).join(" ");
+
+ $("description").value=[
+ ["brand","style","type"].map(val).filter(Boolean).join(" "),
+ val("size")&&"Tagged size: "+val("size"),
+ val("color")&&"Color: "+val("color"),
+ val("material")&&"Material: "+val("material"),
+ val("measure")&&"Approximate measurements: "+val("measure"),
+ val("condition")&&"Condition: "+val("condition"),
+ "Feel free to reach out with any questions. Thanks for looking!"
+ ].filter(Boolean).join("\n");
+
+ $("suggest").textContent=strategy();
+};
+
+$("copy").onclick=async()=>{
+ try{
+  await navigator.clipboard.writeText(
+   val("title")+"\n\n"+val("description")+
+   (val("price")?"\nAsking price: $"+val("price"):"")
+  );
+  $("notice").textContent="Listing copied.";
+ }catch(e){
+  $("notice").textContent="Select and copy the listing manually.";
+ }
+};
+
+function persist(){
+ try{
+  localStorage.setItem("nsj-clothing-v1",JSON.stringify(items));
+  $("notice").textContent="Inventory saved locally.";
+ }catch(e){
+  $("notice").textContent="Storage unavailable. Export your inventory.";
+ }
+}
+
+$("save").onclick=()=>{
+ if(!val("title")){
+  $("notice").textContent="Generate a listing first.";
+  return;
+ }
+ items.push({
+  id:"CL-"+Date.now(),
+  ...Object.fromEntries(specs.map(([id])=>[id,val(id)])),
+  title:val("title"),
+  description:val("description"),
+  measure:val("measure"),
+  condition:val("condition"),
+  comps:val("comps"),
+  strategy:strategy(),
+  status:"Draft",
+  analytics:$("logging").checked?{
+   minutes:Math.round((Date.now()-started)/600)/100,
+   created:new Date().toISOString()
+  }:null
+ });
+ started=Date.now();
+ persist();
+ render();
+};
+
+function today(){
+ const d=new Date();
+ return d.getFullYear()+"-"+
+ String(d.getMonth()+1).padStart(2,"0")+"-"+
+ String(d.getDate()).padStart(2,"0");
+}
+
+function render(){
+ $("inventory").replaceChildren();
+
+ const sold=items.filter(i=>i.status==="Sold");
+ const net=sold.filter(i=>i.analytics&&
+ i.analytics.sale!==undefined&&i.analytics.sale!=="")
+ .reduce((n,i)=>n+Number(i.analytics.sale)-
+ Number(i.analytics.fees||0)-
+ Number(i.analytics.shipping||0),0);
+
+ $("summary").textContent=
+ items.length+" records | "+sold.length+
+ " sold | $"+net.toFixed(2)+
+ " recorded net proceeds before item costs";
+
+ for(const item of items){
+  const d=document.createElement("div");
+  d.className="item";
+
+  const t=document.createElement("strong");
+  t.textContent=item.title+" - "+
+  (item.price?"$"+item.price:"Unpriced");
+
+  const s=document.createElement("select");
+  for(const v of ["Draft","Listed","Bundled","Sold"]){
+   const o=document.createElement("option");
+   o.value=o.textContent=v;
+   s.append(o);
+  }
+  s.value=item.status;
+  s.onchange=()=>{
+   item.status=s.value;
+   if($("logging").checked){
+    const a=item.analytics||(item.analytics={});
+    if(s.value==="Listed"&&!a.listed)a.listed=today();
+    if(s.value==="Sold"&&!a.sold)a.sold=today();
+   }
+   persist();
+   render();
+  };
+  d.append(t,s);
+
+  const edit=document.createElement("button");
+  edit.className="secondary";
+  edit.textContent="View Listing";
+  edit.onclick=()=>{
+   $("title").value=item.title;
+   $("description").value=item.description;
+   $("price").value=item.price||"";
+   $("suggest").textContent=item.strategy||"";
+   $("title").scrollIntoView();
+  };
+  d.append(edit);
+
+  if($("logging").checked||item.analytics){
+   const a=item.analytics||{};
+   const fields=[
+    ["platform","Selling Platform","text"],
+    ["listed","Listing Date","date"],
+    ["sold","Sale Date","date"],
+    ["sale","Final Sale Price ($)","number"],
+    ["fees","Marketplace Fees ($)","number"],
+    ["shipping","Shipping Expense ($)","number"],
+    ["minutes","Listing Time (Minutes)","number"],
+    ["bundle","Bundle ID / Individual","text"],
+    ["corrections","Corrections / Notes","text"]
+   ];
+   const g=document.createElement("div");
+   g.className="grid";
+
+   for(const [k,label,type] of fields){
+    const w=document.createElement("div");
+    const l=document.createElement("label");
+    const f=document.createElement("input");
+    l.textContent=label;
+    f.type=type;
+    f.value=a[k]??"";
+    if(type==="number"){
+     f.min=0;
+     f.step=".01";
+    }
+    f.disabled=!$("logging").checked;
+    f.onchange=()=>{
+     item.analytics=item.analytics||{};
+     item.analytics[k]=f.value;
+     persist();
+     render();
+    };
+    w.append(l,f);
+    g.append(w);
+   }
+   d.append(g);
+
+   const clear=document.createElement("button");
+   clear.className="secondary";
+   clear.textContent="Delete Item Analytics";
+   clear.onclick=()=>{
+    if(confirm("Delete analytics for this item?")){
+     item.analytics=null;
+     persist();
+     render();
+    }
+   };
+   d.append(clear);
+  }
+
+  const b=document.createElement("button");
+  b.className="secondary";
+  b.textContent="Remove Item";
+  b.onclick=()=>{
+   if(confirm("Remove this inventory record?")){
+    items=items.filter(x=>x.id!==item.id);
+    persist();
+    render();
+   }
+  };
+  d.append(b);
+  $("inventory").append(d);
+ }
+ if(!items.length){
+  $("inventory").textContent="No items saved yet.";
+ }
+}
+
+$("export").onclick=()=>{
+ const a=document.createElement("a");
+ const url=URL.createObjectURL(new Blob(
+  [JSON.stringify(items,null,2)],
+  {type:"application/json"}
+ ));
+ a.href=url;
+ a.download="nsj-inventory.json";
+ a.click();
+ setTimeout(()=>URL.revokeObjectURL(url),1000);
+};
+
+$("import").onchange=async()=>{
+ try{
+  const data=JSON.parse(await $("import").files[0].text());
+  if(!Array.isArray(data)||!data.every(i=>
+   i&&typeof i.id==="string"&&typeof i.title==="string"
+  ))throw Error();
+
+  if(confirm("Merge imported inventory with current records?")){
+   const map=new Map(items.map(i=>[i.id,i]));
+   for(const i of data){
+    if(!map.has(i.id))map.set(i.id,i);
+   }
+   items=[...map.values()];
+   persist();
+   render();
+  }
+ }catch(e){
+  $("notice").textContent="Invalid inventory file.";
+ }
+};
+
+render();
+</script>
+</body>
+</html>
